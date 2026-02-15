@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <title>Área entre dos curvas (f y g) — Visualizador</title>
+
+  <script src="https://cdn.plot.ly/plotly-2.30.0.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/mathjs@11.11.2/lib/browser/math.js"></script>
+
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['\\(','\\)'], ['$', '$']] },
+      svg: { fontCache: 'global' }
+    };
+  </script>
+  <script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-svg.js"></script>
+
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; margin: 16px; }
+    .wrap { max-width: 1200px; margin: 0 auto; }
+    h1 { font-size: 18px; margin: 0 0 12px; }
+    .grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
+    @media (min-width: 980px) { .grid { grid-template-columns: 420px 1fr; } }
+    .card { border: 1px solid #ddd; border-radius: 10px; padding: 12px; }
+    label { display:block; font-size: 12px; margin: 10px 0 6px; }
+    input[type="text"], input[type="number"] { width: 100%; padding: 8px 10px; border: 1px solid #ccc; border-radius: 8px; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .btns { display:flex; gap: 10px; margin-top: 12px; flex-wrap: wrap; }
+    button { padding: 9px 12px; border: 1px solid #bbb; border-radius: 10px; background: #f7f7f7; cursor: pointer; }
+    button:hover { background: #eee; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .small { font-size: 12px; color: #333; line-height: 1.35; }
+    #plot { width: 100%; height: 620px; }
+    #plot3d { width: 100%; height: 520px; }
+    .mathbox { background:#fafafa; border:1px dashed #ddd; border-radius:10px; padding:10px; margin-top: 10px; }
+    .status { white-space: pre-line; font-size: 12px; margin-top: 10px; }
+    .pill { display:inline-block; padding: 4px 8px; border-radius: 999px; border:1px solid #ddd; background:#fff; font-size: 12px; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Área entre curvas — f(x) y g(x) en [a,b]</h1>
+
+  <div class="grid">
+    <div class="card">
+      <div class="small">
+        Escribí dos funciones y un intervalo. Elegí quién va “arriba” y quién va “abajo”.
+        La página grafica y calcula numéricamente el área:
+        <span class="pill">A = ∫ (arriba − abajo) dx</span>
+      </div>
+
+      <label>Función f(x)</label>
+      <input id="fx" type="text" value="sqrt(x)" class="mono"/>
+
+      <label>Función g(x)</label>
+      <input id="gx" type="text" value="x/2" class="mono"/>
+
+      <div class="row">
+        <div>
+          <label>a</label>
+          <input id="a" type="number" value="0" step="0.1"/>
+        </div>
+        <div>
+          <label>b</label>
+          <input id="b" type="number" value="4" step="0.1"/>
+        </div>
+      </div>
+
+      <div class="row">
+        <div>
+          <label>Resolución (puntos)</label>
+          <input id="n" type="number" value="401" min="51" max="4001" step="50"/>
+        </div>
+        <div>
+          <label>Integración (subintervalos, par)</label>
+          <input id="m" type="number" value="2000" min="200" max="20000" step="200"/>
+        </div>
+      </div>
+
+      <label>Arriba / abajo</label>
+      <div class="btns">
+        <button id="topF">Arriba: f(x)  |  Abajo: g(x)</button>
+        <button id="topG">Arriba: g(x)  |  Abajo: f(x)</button>
+      </div>
+
+      <div class="btns">
+        <button id="draw">Actualizar (graficar + área)</button>
+        <button id="preset1">Ejemplo fácil: 1 y 0</button>
+        <button id="preset2">Ejemplo: sqrt(x) y x/2</button>
+      </div>
+
+      <div class="mathbox">
+        <div id="eq" class="small">—</div>
+      </div>
+
+      <div class="status" id="status"></div>
+
+      <div class="small" style="margin-top:10px;">
+        Sintaxis: <span class="mono">x</span>, potencias con <span class="mono">^</span>,
+        <span class="mono">sqrt(x)</span>, <span class="mono">sin(x)</span>, <span class="mono">cos(x)</span>,
+        <span class="mono">exp(x)</span>, <span class="mono">log(x)</span>.
+        <br>
+        Nota: el resultado es numérico (aprox.). Si tus curvas se cruzan dentro de [a,b], el “arriba − abajo” puede dar negativo en partes.
+      </div>
+    </div>
+
+    <div class="card">
+      <div id="plot"></div>
+      <hr style="border:none;border-top:1px solid #eee;margin:12px 0;">
+      <div class="small" style="margin-bottom:6px;">Vista 3D: lámina entre curvas</div>
+      <div id="plot3d"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+  let topIsF = true;
+
+  function linspace(a, b, n){
+    const arr = new Array(n);
+    const step = (b - a) / (n - 1);
+    for (let i = 0; i < n; i++) arr[i] = a + step * i;
+    return arr;
+  }
+
+  function clamp(v, lo, hi){ return Math.min(hi, Math.max(lo, v)); }
+
+  function safeCompile(expr){
+    return math.compile(expr);
+  }
+
+  function evalFunc(compiled, xs){
+    const ys = [];
+    for (const x of xs){
+      let y;
+      try {
+        y = compiled.evaluate({x});
+        if (!isFinite(y)) y = NaN;
+      } catch(e){
+        y = NaN;
+      }
+      ys.push(y);
+    }
+    return ys;
+  }
+
+  function simpson(comp, a, b, m){
+    if (m % 2 === 1) m += 1;
+    const h = (b - a) / m;
+
+    function f(x){
+      const y = comp.evaluate({x});
+      return (isFinite(y) ? y : NaN);
+    }
+
+    let s0 = f(a) + f(b);
+    if (!isFinite(s0)) return NaN;
+
+    let s1 = 0;
+    let s2 = 0;
+
+    for (let i=1; i<m; i++){
+      const x = a + i*h;
+      const y = f(x);
+      if (!isFinite(y)) return NaN;
+      if (i % 2 === 1) s1 += y; else s2 += y;
+    }
+    return (h/3) * (s0 + 4*s1 + 2*s2);
+  }
+
+  function render(){
+    const fxExpr = document.getElementById("fx").value.trim();
+    const gxExpr = document.getElementById("gx").value.trim();
+    let a = Number(document.getElementById("a").value);
+    let b = Number(document.getElementById("b").value);
+    let n = Math.floor(Number(document.getElementById("n").value));
+    let m = Math.floor(Number(document.getElementById("m").value));
+
+    if (!isFinite(a) || !isFinite(b) || a === b) return;
+    if (a > b) { const tmp = a; a = b; b = tmp; }
+    n = clamp(n, 51, 4001);
+    m = clamp(m, 200, 20000);
+    if (m % 2 === 1) m += 1;
+    document.getElementById("m").value = m;
+
+    let f, g;
+    try {
+      f = safeCompile(fxExpr);
+      g = safeCompile(gxExpr);
+    } catch(e){
+      document.getElementById("status").textContent = "Error al interpretar funciones: " + e.message;
+      return;
+    }
+
+    const topExpr = topIsF ? fxExpr : gxExpr;
+    const botExpr = topIsF ? gxExpr : fxExpr;
+
+    const xs = linspace(a, b, n);
+    const yf = evalFunc(f, xs);
+    const yg = evalFunc(g, xs);
+
+    const yTop = topIsF ? yf : yg;
+    const yBot = topIsF ? yg : yf;
+
+    const traceTop = { x: xs, y: yTop, type:"scatter", mode:"lines", name: "arriba" };
+    const traceBot = { x: xs, y: yBot, type:"scatter", mode:"lines", name: "abajo", fill:"tonexty" };
+
+    const layout = {
+      margin: {l: 55, r: 10, t: 10, b: 45},
+      xaxis: {title: "x"},
+      yaxis: {title: "y"},
+      legend: {orientation: "h", y: -0.15}
+    };
+
+    Plotly.newPlot("plot", [traceTop, traceBot], layout, {responsive:true});
+    // --- 3D: lámina entre curvas (misma región del 2D) ---
+    // Superficie parametrizada:
+    // x = x
+    // y = yBot(x) + t*(yTop(x)-yBot(x)), con t en [0,1]
+    // z = t (solo para desplegar la lámina en 3D y verla)
+    const tCount = 41;
+    const ts = linspace(0, 1, tCount);
+
+    const X = [];
+    const Y = [];
+    const Z = [];
+
+    for (let i = 0; i < ts.length; i++){
+      const t = ts[i];
+      const rowX = [];
+      const rowY = [];
+      const rowZ = [];
+      for (let j = 0; j < xs.length; j++){
+        const yt = yTop[j];
+        const yb = yBot[j];
+        rowX.push(xs[j]);
+        if (!isFinite(yt) || !isFinite(yb)){
+          rowY.push(NaN);
+        } else {
+          rowY.push(yb + t*(yt - yb));
+        }
+        rowZ.push(t);
+      }
+      X.push(rowX);
+      Y.push(rowY);
+      Z.push(rowZ);
+    }
+
+    const surf = {
+      type: "surface",
+      x: X,
+      y: Y,
+      z: Z,
+      showscale: false,
+      opacity: 0.85,
+      name: "región (lámina)"
+    };
+
+    const topLine3D = {
+      type: "scatter3d",
+      mode: "lines",
+      x: xs,
+      y: yTop,
+      z: xs.map(_ => 1),
+      name: "arriba (t=1)",
+      line: { width: 6 }
+    };
+
+    const botLine3D = {
+      type: "scatter3d",
+      mode: "lines",
+      x: xs,
+      y: yBot,
+      z: xs.map(_ => 0),
+      name: "abajo (t=0)",
+      line: { width: 6 }
+    };
+
+    const layout3d = {
+      margin: {l: 0, r: 0, t: 10, b: 0},
+      scene: {
+        xaxis: { title: "x" },
+        yaxis: { title: "y" },
+        zaxis: { title: "t (0→1)" },
+        aspectmode: "data"
+      },
+      showlegend: true,
+      legend: {orientation: "h", y: -0.05}
+    };
+
+    Plotly.newPlot("plot3d", [surf, botLine3D, topLine3D], layout3d, {responsive:true});
+
+
+    const diff = math.compile("(" + topExpr + ") - (" + botExpr + ")");
+    const A = simpson(diff, a, b, m);
+
+    const fmt = (v) => (isFinite(v) ? Number(v).toFixed(8).replace(/\.?0+$/,'') : "—");
+
+    const eqDiv = document.getElementById("eq");
+    eqDiv.innerHTML =
+      "\\(A = \\int_{" + a + "}^{" + b + "}\\Big((" + topExpr + ") - (" + botExpr + ")\\Big)\\,dx\\)" +
+      "<br>" +
+      "\\(A \\approx " + fmt(A) + "\\)";
+
+    if (window.MathJax && MathJax.typesetPromise){
+      MathJax.typesetClear([eqDiv]);
+      MathJax.typesetPromise([eqDiv]);
+    }
+
+    document.getElementById("status").textContent =
+      "Arriba: " + (topIsF ? "f(x)" : "g(x)") + "   |   Abajo: " + (topIsF ? "g(x)" : "f(x)") + "\n" +
+      "Área (aprox.) = " + fmt(A);
+  }
+
+  document.getElementById("topF").addEventListener("click", () => { topIsF = true; render(); });
+  document.getElementById("topG").addEventListener("click", () => { topIsF = false; render(); });
+  document.getElementById("draw").addEventListener("click", render);
+
+  document.getElementById("preset1").addEventListener("click", () => {
+    document.getElementById("fx").value = "1";
+    document.getElementById("gx").value = "0";
+    document.getElementById("a").value = 0;
+    document.getElementById("b").value = 2;
+    topIsF = true;
+    render();
+  });
+
+  document.getElementById("preset2").addEventListener("click", () => {
+    document.getElementById("fx").value = "sqrt(x)";
+    document.getElementById("gx").value = "x/2";
+    document.getElementById("a").value = 0;
+    document.getElementById("b").value = 4;
+    topIsF = true;
+    render();
+  });
+
+  render();
+</script>
+</body>
+</html>
